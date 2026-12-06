@@ -1,0 +1,20 @@
+# terraform.tfvars にコピーして値を埋める（terraform.tfvars は Git 管理外）
+
+project_id = "your-project-id"
+# region   = "asia-northeast1"
+
+iap_members = ["user:you@gmail.com"]
+
+# 個人プロジェクトの場合は、コンソールで作成した OAuth クライアントを指定する
+# iap_oauth_client_id     = "xxxx.apps.googleusercontent.com"
+# iap_oauth_client_secret = "GOCSPX-xxxx"
+
+auth0_domain   = "xxx.auth0.com"
+auth0_audience = "https://your-api-audience"
+
+# neon_org_id = "org-xxxx"
+
+# 予算アラート（請求先アカウントの通貨で指定）
+# billing_account_id   = "012345-6789AB-CDEF01"
+# budget_amount        = 1500
+# budget_currency_code = "JPY"
