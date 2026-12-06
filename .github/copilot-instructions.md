@@ -7,7 +7,7 @@
 ### 基本情報
 - **言語**: Go 1.27以上
 - **フレームワーク**: Gin Web Framework (v1.10.0)
-- **データベース**: MySQL
+- **データベース**: PostgreSQL
 - **ORM**: GORM (v1.25.7)
 - **依存性注入**: Google Wire (v0.6.0)
 - **プロジェクトサイズ**: 約900行のGoコード、12ファイル
@@ -17,7 +17,7 @@
 
 ### 依存関係
 - Go 1.27以上（現在のバージョン: 1.27.4で動作確認済み）
-- MySQLデータベース（動作中のMySQLサーバーが必要）
+- PostgreSQLデータベース（動作中のPostgreSQLサーバーが必要）
 
 ### 環境変数（必須）
 アプリケーション実行前に以下の環境変数を設定する必要があります：
@@ -25,7 +25,8 @@
 export DATASOURCE_USERNAME=your_db_user
 export DATASOURCE_PASSWORD=your_db_password  
 export DATASOURCE_HOST=localhost
-export DATASOURCE_PORT=3306
+export DATASOURCE_PORT=5432
+export DATASOURCE_SSLMODE=disable
 export DATASOURCE_NAME=your_db_name
 ```
 
@@ -72,10 +73,10 @@ go test ./...
 ### 実行
 ```bash
 # 環境変数を設定してアプリケーション実行
-DATASOURCE_USERNAME=user DATASOURCE_PASSWORD=pass DATASOURCE_HOST=localhost DATASOURCE_PORT=3306 DATASOURCE_NAME=dbname ./go-menu
+DATASOURCE_USERNAME=user DATASOURCE_PASSWORD=pass DATASOURCE_HOST=localhost DATASOURCE_PORT=5432 DATASOURCE_NAME=dbname DATASOURCE_SSLMODE=disable ./go-menu
 ```
 
-**重要**: MySQLデータベースが利用できない場合、アプリケーションは起動時に失敗します（`connection refused`エラー）。
+**重要**: PostgreSQLデータベースが利用できない場合、アプリケーションは起動時に失敗します（`connection refused`エラー）。
 
 ## プロジェクト構造とアーキテクチャ
 
@@ -131,7 +132,7 @@ PATCH  /v1/menus/:menu_id/categories       # カテゴリ関連更新
 
 ### Go Modules (`go.mod`)
 - プロジェクト名: `go-menu`
-- 主要依存関係: Gin, GORM, Wire, MySQL driver, CORS
+- 主要依存関係: Gin, GORM, Wire, PostgreSQL driver, CORS
 
 ### VSCode設定 (`.vscode/launch.json`)
 デバッグ設定が含まれています。Go拡張機能でのデバッグが可能です。
@@ -167,7 +168,7 @@ PATCH  /v1/menus/:menu_id/categories       # カテゴリ関連更新
 ### 既知の問題と回避策
 - フォーマットされていないコードが存在するため、変更前に `gofmt -w .` を実行することを推奨
 - テストファイルが存在しないため、新機能追加時はテストも併せて作成することを検討
-- MySQL接続が必須のため、開発環境では適切なデータベース設定が必要
+- PostgreSQL接続が必須のため、開発環境では適切なデータベース設定が必要
 
 ### ファイル変更時の影響範囲
 - **domain/domain.go**: 全層に影響（構造体変更時）

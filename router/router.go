@@ -4,6 +4,8 @@ import (
 	"go-menu/di"
 	"go-menu/middleware"
 
+	"os"
+	"strings"
 	"time"
 
 	"github.com/gin-contrib/cors"
@@ -13,8 +15,8 @@ import (
 func NewServer() *gin.Engine {
 	r := gin.Default()
 	r.Use(cors.New(cors.Config{
-		// アクセスを許可したいアクセス元
-		AllowOrigins: []string{"*"},
+		// アクセスを許可したいアクセス元（CORS_ALLOW_ORIGINS をカンマ区切りで指定、未指定なら全許可）
+		AllowOrigins: allowOrigins(),
 		// アクセスを許可したいHTTPメソッド
 		AllowMethods: []string{
 			"POST",
@@ -96,5 +98,24 @@ func NewServer() *gin.Engine {
 		}
 	}
 
+	// STATIC_DIR が指定されていればフロントエンドも同一オリジンで配信する
+	registerStatic(r, os.Getenv("STATIC_DIR"))
+
 	return r
+}
+
+// allowOrigins は CORS で許可するオリジンを環境変数から取得する。
+// 同一オリジン配信（STATIC_DIR 利用時）では CORS は使われないため、主にローカル開発向け。
+func allowOrigins() []string {
+	env := os.Getenv("CORS_ALLOW_ORIGINS")
+	if env == "" {
+		return []string{"*"}
+	}
+	origins := []string{}
+	for _, o := range strings.Split(env, ",") {
+		if o = strings.TrimSpace(o); o != "" {
+			origins = append(origins, o)
+		}
+	}
+	return origins
 }
