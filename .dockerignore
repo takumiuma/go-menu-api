@@ -1,0 +1,12 @@
+.git
+.github
+.kiro
+.vscode
+docs
+*.test
+*.out
+go-menu
+.env
+.env.*
+Dockerfile
+.dockerignore
