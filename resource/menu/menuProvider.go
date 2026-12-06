@@ -2,6 +2,7 @@ package menu
 
 import (
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type MenuDriver interface {
@@ -219,8 +220,8 @@ func (t MenuDriverImpl) DeleteMenu(menuId uint) error {
 		}
 	}()
 
-	// メニューを削除
-	if err := tx.Delete(&Menu{}, menuId).Error; err != nil {
+	// メニューを削除（中間テーブルの関連も合わせて削除する。外部キー制約があるため先に消す必要がある）
+	if err := tx.Select(clause.Associations).Delete(&Menu{MenuId: menuId}).Error; err != nil {
 		tx.Rollback()
 		return err
 	}
