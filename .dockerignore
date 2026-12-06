@@ -10,3 +10,4 @@ go-menu
 .env.*
 Dockerfile
 .dockerignore
+terraform

@@ -21,77 +21,101 @@ IAP（Identity-Aware Proxy）で許可した Google アカウントだけがア�
 | `CORS_ALLOW_ORIGINS` | カンマ区切り。未指定なら全許可（同一オリジン配信では不要） |
 | `PORT` | 待ち受けポート。未指定なら 8080 |
 
-## 1. Neon
+## 構成の管理
 
-1. Neon でプロジェクトを作成する（リージョンは Cloud Run のリージョンに近いもの）
-2. 接続文字列（pooled でない直接接続のもの）を控える
-3. テーブルとジャンル・カテゴリのマスターデータは、API の起動時に AutoMigrate とシードで自動作成される
+| 対象 | 管理方法 |
+| --- | --- |
+| GCP のリソース（API 有効化、Artifact Registry、Secret Manager、サービスアカウント、Cloud Run、IAP、Workload Identity 連携、予算アラート） | Terraform（`terraform/`） |
+| Neon のプロジェクト・DB・ロール、接続文字列の Secret Manager への登録 | Terraform（`terraform/`） |
+| イメージのビルドとデプロイ | GitHub Actions（`.github/workflows/deploy.yml`）。master への push で実行 |
+| state 用の GCS バケット、IAP 用の OAuth クライアント | 初回のみ手作業 |
 
-## 2. GCP の準備
+Terraform は手元で実行します。Cloud Run のイメージは GitHub Actions が差し替えるため、Terraform では追跡しません（`ignore_changes`）。
+
+## 1. 事前準備（初回のみ）
+
+必要なもの: Terraform 1.11 以上、gcloud、課金を有効にした GCP プロジェクト、Neon のアカウント
 
 ```bash
 PROJECT_ID=your-project
 REGION=asia-northeast1
 
+gcloud auth login
+gcloud auth application-default login
 gcloud config set project $PROJECT_ID
-gcloud services enable run.googleapis.com cloudbuild.googleapis.com \
-  artifactregistry.googleapis.com secretmanager.googleapis.com iap.googleapis.com
 
-# シークレット登録
-printf '%s' 'postgresql://...' | gcloud secrets create database-url --data-file=-
+# Terraform の state を保存するバケット
+gcloud storage buckets create gs://$PROJECT_ID-tfstate --location=$REGION \
+  --uniform-bucket-level-access --public-access-prevention
+gcloud storage buckets update gs://$PROJECT_ID-tfstate --versioning
 ```
 
-Cloud Run の実行サービスアカウントに `roles/secretmanager.secretAccessor` を付与しておく。
+### Neon の API キー
 
-> 予算アラート（例: 月 10 ドル）を Billing で設定しておくと、クレジット超過に気付ける。
-
-## 3. ビルドとデプロイ
+Neon のコンソールで組織の API キーを作成し、Terraform を実行するシェルで環境変数に設定する。
 
 ```bash
-# Artifact Registry のリポジトリ作成（初回のみ）
-gcloud artifacts repositories create go-menu --repository-format=docker --location=$REGION
-gcloud auth configure-docker $REGION-docker.pkg.dev
-
-# イメージのビルド（Auth0 の公開設定はフロントにビルド時に埋め込まれる）
-docker build \
-  --build-arg AUTH0_DOMAIN=xxx.auth0.com \
-  --build-arg AUTH0_CLIENT_ID=xxxx \
-  -t $REGION-docker.pkg.dev/$PROJECT_ID/go-menu/go-menu .
-docker push $REGION-docker.pkg.dev/$PROJECT_ID/go-menu/go-menu
-
-gcloud run deploy go-menu \
-  --image=$REGION-docker.pkg.dev/$PROJECT_ID/go-menu/go-menu \
-  --region=$REGION \
-  --min-instances=0 \
-  --max-instances=1 \
-  --no-allow-unauthenticated \
-  --iap \
-  --set-secrets=DATABASE_URL=database-url:latest \
-  --set-env-vars=AUTH0_DOMAIN=xxx.auth0.com,AUTH0_AUDIENCE=xxxx
+export NEON_API_KEY=xxxx
 ```
 
-フロントは `VUE_MENU_REF`（既定 `master`）のブランチからビルドされる。別ブランチを試す場合は
-`--build-arg VUE_MENU_REF=develop` を付ける。
+Neon のリージョンは `neon_region_id`（既定はシンガポールの `aws-ap-southeast-1`）で指定する。
+使えるリージョンは [Neon のドキュメント](https://neon.com/docs/introduction/regions) で確認する。
 
-## 4. IAP の設定
+### IAP 用の OAuth クライアント（組織に属さない個人プロジェクトの場合）
 
-1. IAP サービスエージェントに Cloud Run の起動権限を付与する（コンソールで有効化した場合は自動）
-   ```bash
-   PROJECT_NUMBER=$(gcloud projects describe $PROJECT_ID --format='value(projectNumber)')
-   gcloud run services add-iam-policy-binding go-menu --region=$REGION \
-     --member=serviceAccount:service-$PROJECT_NUMBER@gcp-sa-iap.iam.gserviceaccount.com \
-     --role=roles/run.invoker
-   ```
-2. アクセスを許可する Google アカウントを追加する
-   ```bash
-   gcloud iap web add-iam-policy-binding --resource-type=cloud-run \
-     --service=go-menu --region=$REGION \
-     --member=user:you@gmail.com --role=roles/iap.httpsResourceAccessor
-   ```
-3. 組織に属さない個人プロジェクトの場合は、カスタム OAuth クライアントの設定が必要
-   （[Enable IAP for external applications](https://cloud.google.com/iap/docs/custom-oauth-configuration)）
+個人プロジェクトでは Google 管理の OAuth クライアントが使えないため、コンソールで作成する
+（[Enable IAP for external applications](https://cloud.google.com/iap/docs/custom-oauth-configuration)）。
 
-## 5. 動作確認
+1. 「Google Auth Platform」でブランディング（アプリ名・サポートメール）を設定し、対象を「外部」にする。
+   公開ステータスが「テスト」の場合は、自分のアカウントをテストユーザーに追加する
+2. 「クライアント」で種類「ウェブアプリケーション」のクライアントを作成する
+3. 作成したクライアントの承認済みリダイレクト URI に次を追加する
+   `https://iap.googleapis.com/v1/oauth/clientIds/<クライアントID>:handleRedirect`
+4. クライアント ID とシークレットを `terraform.tfvars` の `iap_oauth_client_id` / `iap_oauth_client_secret` に設定する
+
+## 2. Terraform の実行
+
+```bash
+cd terraform
+cp backend.hcl.example backend.hcl            # バケット名を設定
+cp terraform.tfvars.example terraform.tfvars  # 値を設定
+
+terraform init -backend-config=backend.hcl
+terraform plan
+terraform apply
+```
+
+初回は Cloud Run がプレースホルダーのイメージ（hello）で作成される。
+
+- テーブルとジャンル・カテゴリのマスターデータは、API の起動時に AutoMigrate とシードで自動作成される
+- 接続文字列は Secret Manager の書き込み専用属性で登録するため、Terraform の state には残らない。
+  Neon でパスワードを変えたときは `database_url_version` を 1 つ増やして apply すると書き直される
+- Neon のプロジェクトには `prevent_destroy`、Cloud Run には `deletion_protection` を設定している。
+  本当に削除するときは、これらを外してから `terraform destroy` する
+- Neon のプロバイダはベータ版のため、バージョンを固定している。更新するときは `versions.tf` を書き換えて
+  `terraform init -upgrade` を手元で実行し、plan を確認してから apply する
+- 初回の `terraform init` で作られる `.terraform.lock.hcl` はコミットする
+
+## 3. GitHub Actions の設定
+
+```bash
+# Terraform の出力から、リポジトリ変数を設定するコマンドを表示して実行する
+terraform output -raw github_variables_commands
+
+# フロントにビルド時に埋め込む Auth0 の公開設定
+gh variable set AUTH0_DOMAIN --repo takumiuma/go-menu-api --body 'xxx.auth0.com'
+gh variable set AUTH0_CLIENT_ID --repo takumiuma/go-menu-api --body 'xxxx'
+```
+
+`.github/workflows/deploy.yml` は master への push で実行され、イメージのビルド → Artifact Registry への
+push → `gcloud run deploy`（イメージの差し替えのみ）を行う。認証は Workload Identity 連携で、
+サービスアカウントの鍵は使わない。デプロイを許可するのは `takumiuma/go-menu-api` の master だけ。
+
+- フロントエンド（vue-menu）だけを更新したときは、Actions の画面から Deploy を手動実行する
+  （`vue_menu_ref` で vue-menu のブランチを指定できる）
+- ワークフローを追加・変更したら `gh actions-lock` で `.github/workflows/actions.lock` を更新する
+
+## 4. 動作確認
 
 - 未ログインのブラウザで URL を開くと Google ログインに飛ばされること
 - 許可したアカウントでログインするとメニュー一覧が表示されること

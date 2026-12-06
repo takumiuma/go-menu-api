@@ -1,0 +1,81 @@
+name: Deploy
+
+# master にマージされたら、イメージをビルドして Cloud Run にデプロイする。
+# フロントエンド（vue-menu）だけ更新したときは、Actions の画面から手動で実行する。
+#
+# 必要なリポジトリ変数（terraform output github_variables_commands で設定コマンドを出せる）:
+#   GCP_PROJECT_ID / GCP_REGION / GCP_WIF_PROVIDER / GCP_DEPLOY_SERVICE_ACCOUNT
+#   CLOUD_RUN_SERVICE / IMAGE_REPOSITORY / AUTH0_DOMAIN / AUTH0_CLIENT_ID
+
+on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - 'docs/**'
+      - 'terraform/**'
+      - '**.md'
+  workflow_dispatch:
+    inputs:
+      vue_menu_ref:
+        description: 'ビルドする vue-menu のブランチ'
+        required: false
+        default: 'master'
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write # GitHub の OIDC トークンを発行するため
+
+jobs:
+  deploy:
+    runs-on: ubuntu-${{ vars.UBUNTU_VERSION }}
+    env:
+      IMAGE: ${{ vars.IMAGE_REPOSITORY }}:${{ github.sha }}
+
+    steps:
+    - uses: actions/checkout@v7.0.1
+
+    # Workload Identity 連携で、鍵なしでデプロイ用サービスアカウントとして認証する
+    - name: Authenticate to Google Cloud
+      env:
+        WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+        SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+      run: |
+        token_file="$RUNNER_TEMP/oidc-token"
+        cred_file="$RUNNER_TEMP/gcp-credentials.json"
+        curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+          "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=//iam.googleapis.com/$WIF_PROVIDER" \
+          | jq -r '.value' > "$token_file"
+        gcloud iam workload-identity-pools create-cred-config "$WIF_PROVIDER" \
+          --service-account="$SERVICE_ACCOUNT" \
+          --credential-source-file="$token_file" \
+          --output-file="$cred_file"
+        gcloud auth login --cred-file="$cred_file" --quiet
+        gcloud config set project "${{ vars.GCP_PROJECT_ID }}"
+        gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
+
+    - name: Build image
+      env:
+        VUE_MENU_REF: ${{ inputs.vue_menu_ref || 'master' }}
+        AUTH0_DOMAIN: ${{ vars.AUTH0_DOMAIN }}
+        AUTH0_CLIENT_ID: ${{ vars.AUTH0_CLIENT_ID }}
+      run: |
+        docker build \
+          --build-arg VUE_MENU_REF="$VUE_MENU_REF" \
+          --build-arg AUTH0_DOMAIN="$AUTH0_DOMAIN" \
+          --build-arg AUTH0_CLIENT_ID="$AUTH0_CLIENT_ID" \
+          -t "$IMAGE" .
+
+    - name: Push image
+      run: docker push "$IMAGE"
+
+    # イメージだけを差し替える。環境変数やシークレットなどの設定は Terraform で管理している
+    - name: Deploy to Cloud Run
+      run: |
+        gcloud run deploy "${{ vars.CLOUD_RUN_SERVICE }}" \
+          --image="$IMAGE" \
+          --region="${{ vars.GCP_REGION }}" \
+          --quiet

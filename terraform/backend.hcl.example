@@ -1,0 +1,2 @@
+# backend.hcl にコピーして、state 保存用の GCS バケット名を入れる
+bucket = "your-project-id-tfstate"
